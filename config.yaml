@@ -1,0 +1,38 @@
+# Anime Avatar GAN training configuration
+# For better stability, use: python src/train.py --config config_wgan.yaml
+
+image_size: 64
+latent_dim: 100
+batch_size: 128
+epochs: 100
+lr: 0.0002
+lr_g: 0.0002
+lr_d: 0.0002
+beta1: 0.5
+loss_type: dcgan  # dcgan or wgan_gp
+n_critic: 5
+lambda_gp: 10
+use_spectral_norm: true
+
+# Training stability
+augment: true
+label_real: 0.9
+label_fake: 0.1
+instance_noise_std: 0.1
+instance_noise_decay_epochs: 50
+lr_decay_epoch: 50
+lr_decay_gamma: 0.5
+best_d_loss_min: 0.15
+
+sample_interval: 5
+save_interval: 10
+num_workers: 2
+device: cuda
+
+# Paths (relative to project root)
+data_raw: data/raw
+data_processed: data/processed
+checkpoints: outputs/checkpoints
+samples: outputs/samples
+logs: outputs/logs
+figures: outputs/figures
