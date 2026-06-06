@@ -8,13 +8,14 @@ from typing import Optional, Tuple
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
-
+from torch.nn import functional as F
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dataset import AnimeFaceDataset
 from src.models.discriminator import Discriminator, weights_init as d_weights_init
 from src.models.generator import Generator, weights_init as g_weights_init
+from src.perceptual_loss import PerceptualLoss
 from src.utils import (
     compute_gradient_penalty,
     create_writer,
@@ -42,6 +43,16 @@ def get_instance_noise_std(config: dict, epoch: int) -> float:
         return 0.0
     return base_std * (1.0 - epoch / decay_epochs)
 
+def color_stats_loss(fake, real):
+    """约束均值和方差"""
+    fake_mean = fake.mean(dim=[0, 2, 3])
+    real_mean = real.mean(dim=[0, 2, 3])
+    fake_std = fake.std(dim=[0, 2, 3])
+    real_std = real.std(dim=[0, 2, 3])
+
+    return F.mse_loss(fake_mean, real_mean) + F.mse_loss(fake_std, real_std)
+
+# 效果：解决灰色问题，同时改善色彩饱和度
 
 def apply_lr_decay(optimizer_g, optimizer_d, config: dict, epoch: int) -> None:
     decay_epoch = config.get("lr_decay_epoch")
@@ -66,6 +77,9 @@ def train_epoch_dcgan(
     label_real: float,
     label_fake: float,
     noise_std: float,
+    lambda_color: float,
+    lambda_perceptual: float,
+    perceptual_loss: Optional[PerceptualLoss],
 ) -> Tuple[float, float]:
     d_loss_sum = 0.0
     g_loss_sum = 0.0
@@ -76,6 +90,7 @@ def train_epoch_dcgan(
         real = real.to(device)
         real_noisy = add_instance_noise(real, noise_std)
 
+#开始训练判别器
         discriminator.zero_grad()
         label_real_t = torch.full((batch_size,), label_real, device=device)
         label_fake_t = torch.full((batch_size,), label_fake, device=device)
@@ -93,9 +108,16 @@ def train_epoch_dcgan(
         loss_d.backward()
         optimizer_d.step()
 
+#开始训练生成器
         generator.zero_grad()
         output_fake = discriminator(add_instance_noise(fake, noise_std))
         loss_g = criterion(output_fake, label_real_t)
+
+        if lambda_color > 0:
+            loss_g = loss_g + lambda_color * color_stats_loss(fake, real)
+        if lambda_perceptual > 0 and perceptual_loss is not None:
+            loss_g = loss_g + lambda_perceptual * perceptual_loss(fake, real)
+
         loss_g.backward()
         optimizer_g.step()
 
@@ -105,7 +127,7 @@ def train_epoch_dcgan(
 
     return d_loss_sum / n_batches, g_loss_sum / n_batches
 
-
+#WGAN训练过程
 def train_epoch_wgan_gp(
     generator: Generator,
     discriminator: Discriminator,
@@ -117,6 +139,9 @@ def train_epoch_wgan_gp(
     n_critic: int,
     lambda_gp: float,
     noise_std: float,
+    lambda_color: float,
+    lambda_perceptual: float,
+    perceptual_loss: Optional[PerceptualLoss],
 ) -> Tuple[float, float]:
     d_loss_sum = 0.0
     g_loss_sum = 0.0
@@ -150,6 +175,10 @@ def train_epoch_wgan_gp(
         noise = torch.randn(batch_size, latent_dim, 1, 1, device=device)
         fake = generator(noise)
         loss_g = -discriminator(fake).mean()
+        if lambda_color > 0:
+            loss_g = loss_g + lambda_color * color_stats_loss(fake, real)
+        if lambda_perceptual > 0 and perceptual_loss is not None:
+            loss_g = loss_g + lambda_perceptual * perceptual_loss(fake, real)
         loss_g.backward()
         optimizer_g.step()
         g_loss_sum += loss_g.item()
@@ -159,13 +188,18 @@ def train_epoch_wgan_gp(
 
 
 def should_save_best(
+    epoch: int,
     d_loss: float,
     g_loss: float,
     best_score: float,
     loss_type: str,
     best_d_loss_min: float,
+    warmup_epochs: int,
 ) -> Tuple[bool, float]:
-    """Lower score is better. Penalize collapsed discriminator (D too strong)."""
+    """Lower score is better. Skip early epochs where loss is misleading."""
+    if epoch < warmup_epochs:
+        return False, best_score
+
     if loss_type == "dcgan" and d_loss < best_d_loss_min:
         return False, best_score
 
@@ -240,6 +274,13 @@ def train(config_path: Path) -> None:
     label_real = config.get("label_real", 0.9)
     label_fake = config.get("label_fake", 0.1)
     best_d_loss_min = config.get("best_d_loss_min", 0.15)
+    warmup_epochs = config.get("best_warmup_epochs", 20)
+    lambda_color = config.get("lambda_color", 0.1)
+    lambda_perceptual = config.get("lambda_perceptual", 0.0)
+    perceptual_loss = None
+    if lambda_perceptual > 0:
+        perceptual_loss = PerceptualLoss(device)
+        print(f"Perceptual loss enabled (lambda={lambda_perceptual})")
 
     for epoch in range(1, config["epochs"] + 1):
         apply_lr_decay(optimizer_g, optimizer_d, config, epoch)
@@ -257,6 +298,9 @@ def train(config_path: Path) -> None:
                 config.get("n_critic", 5),
                 config.get("lambda_gp", 10),
                 noise_std,
+                lambda_color,
+                lambda_perceptual,
+                perceptual_loss,
             )
         else:
             d_loss, g_loss = train_epoch_dcgan(
@@ -271,6 +315,9 @@ def train(config_path: Path) -> None:
                 label_real,
                 label_fake,
                 noise_std,
+                lambda_color,
+                lambda_perceptual,
+                perceptual_loss,
             )
 
         writer.add_scalar("Loss/Discriminator", d_loss, epoch)
@@ -288,7 +335,7 @@ def train(config_path: Path) -> None:
         plot_loss_curves(loss_history, loss_plot_path, loss_type=loss_type)
 
         save_best, best_score = should_save_best(
-            d_loss, g_loss, best_score, loss_type, best_d_loss_min
+            epoch, d_loss, g_loss, best_score, loss_type, best_d_loss_min, warmup_epochs
         )
         if save_best:
             save_checkpoint(
@@ -343,7 +390,7 @@ def main() -> None:
     parser.add_argument(
         "--config",
         type=Path,
-        default=PROJECT_ROOT / "config.yaml",
+        default=PROJECT_ROOT / "config_wgan.yaml",
         help="Path to config file",
     )
     args = parser.parse_args()

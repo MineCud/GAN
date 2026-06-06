@@ -8,8 +8,11 @@ venv/
 # Data & outputs
 data/raw/*
 data/processed/*
+data/processed_clean/*
+data/.cache/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+!data/processed_clean/.gitkeep
 outputs/checkpoints/*
 outputs/samples/*
 outputs/logs/*

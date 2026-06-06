@@ -1,26 +1,29 @@
-# Recommended WGAN-GP config (more stable than DCGAN for anime faces)
+# Recommended WGAN-GP config (tuned for stability)
 
 image_size: 64
 latent_dim: 100
 batch_size: 64
 epochs: 100
 lr: 0.0001
-lr_g: 0.0001
+lr_g: 0.0002
 lr_d: 0.0001
 beta1: 0.0
 loss_type: wgan_gp
-n_critic: 5
+n_critic: 3
 lambda_gp: 10
-use_spectral_norm: true
+use_spectral_norm: false
 
 # Training stability
 augment: true
 label_real: 0.9
 label_fake: 0.1
+lambda_color: 0.1
+lambda_perceptual: 0.01
 instance_noise_std: 0.1
-instance_noise_decay_epochs: 50
+instance_noise_decay_epochs: 80
 lr_decay_epoch: 50
 lr_decay_gamma: 0.5
+best_warmup_epochs: 20
 best_d_loss_min: 0.0
 
 sample_interval: 5
@@ -29,7 +32,8 @@ num_workers: 2
 device: cuda
 
 data_raw: data/raw
-data_processed: data/processed
+data_processed: data/processed_clean
+data_processed_clean: data/processed_clean
 checkpoints: outputs/checkpoints
 samples: outputs/samples
 logs: outputs/logs

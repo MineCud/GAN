@@ -29,8 +29,13 @@ python scripts/download_data.py --zip D:\path\to\data.zip
 # 1. 下载数据集
 python scripts/download_data.py
 
-# 2. 预处理为 64×64
-python scripts/preprocess.py
+# 2. 数据清洗（推荐：人脸检测 + 规则过滤，改善五官分布）
+python scripts/clean_data.py --config config_wgan.yaml
+# 或仅规则过滤、不做人脸检测：
+# python scripts/clean_data.py --no-face-detect
+
+# 2b. 可选：简单预处理（无清洗）
+# python scripts/preprocess.py
 
 # 3. 训练（推荐 WGAN-GP 配置，更稳定）
 python src/train.py --config config_wgan.yaml
@@ -56,7 +61,9 @@ python src/generate.py --checkpoint outputs/checkpoints/best.pth --num_images 64
 python src/train.py --config config_wgan.yaml
 ```
 
-[`config_wgan.yaml`](config_wgan.yaml) 已启用：WGAN-GP、Spectral Norm、数据增强、学习率衰减、label smoothing（DCGAN 时）、best checkpoint 自动保存。
+[`config_wgan.yaml`](config_wgan.yaml) 已调优：WGAN-GP（无 SN）、TTUR（`lr_g=2×lr_d`）、`batch_size=64`、`n_critic=3`、`color_stats_loss`、`best_warmup_epochs=20`、数据增强。
+
+对比实验可用 [`config_wgan_sn.yaml`](config_wgan_sn.yaml)（开启 Spectral Norm）。
 
 ### 实验顺序（汇报消融用）
 
@@ -121,6 +128,10 @@ python src/generate.py --checkpoint outputs/checkpoints/epoch_0050.pth --seed 42
 | `augment` | true | 随机翻转 + 颜色抖动 |
 | `lr_decay_epoch` | 50 | 该 epoch 学习率减半 |
 | `best_d_loss_min` | 0.15 | DCGAN 时 D 低于此值不存 best |
+| `best_warmup_epochs` | 20 | 前 N epoch 不存 best（避免早期噪声图） |
+| `lambda_color` | 0.1 | 色彩统计损失权重（改善发灰） |
+| `lambda_perceptual` | 0.01 | VGG 感知损失权重（改善五官/轮廓，0 关闭） |
+| `lr_g` / `lr_d` | - | TTUR 分离学习率，G 可高于 D |
 | `sample_interval` | 5 | 每 N epoch 保存 sample 图 |
 
 ## 效果预期
@@ -129,6 +140,26 @@ python src/generate.py --checkpoint outputs/checkpoints/epoch_0050.pth --seed 42
 - **100 epoch**：细节明显改善
 
 RTX 3060 / 64×64 / batch 128 约 1–2 小时完成 100 epoch。
+
+## 数据清洗说明
+
+[`scripts/clean_data.py`](scripts/clean_data.py) 从 `data/raw` 生成 `data/processed_clean/`：
+
+| 步骤 | 说明 |
+|------|------|
+| 规则过滤 | 过暗/过亮、低对比、过糊、长宽比异常 |
+| 人脸检测 | OpenCV + `lbpcascade_animeface`，剔除无脸/脸过小/脸偏心 |
+| 裁剪 | 按人脸框扩展裁剪，再缩放到 64×64 |
+
+清洗报告保存在 `data/processed_clean/clean_report.json`。
+
+```bash
+# 测试 200 张
+python scripts/clean_data.py --limit 200
+
+# 训练时使用清洗数据（config_wgan.yaml 已指向 processed_clean）
+python src/train.py --config config_wgan.yaml
+```
 
 ## 手动下载数据集（备用）
 

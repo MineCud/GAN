@@ -3,8 +3,8 @@
 
 image_size: 64
 latent_dim: 100
-batch_size: 128
-epochs: 100
+batch_size: 256
+epochs: 200
 lr: 0.0002
 lr_g: 0.0002
 lr_d: 0.0002
@@ -18,6 +18,8 @@ use_spectral_norm: true
 augment: true
 label_real: 0.9
 label_fake: 0.1
+lambda_color: 0.1
+lambda_perceptual: 0.01
 instance_noise_std: 0.1
 instance_noise_decay_epochs: 50
 lr_decay_epoch: 50
